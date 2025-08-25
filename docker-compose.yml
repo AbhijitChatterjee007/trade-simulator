@@ -1,0 +1,235 @@
+services:
+  # Nginx Reverse Proxy
+  nginx:
+    image: nginx:alpine
+    container_name: trading-sim-nginx
+    ports:
+      - "8080:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - frontend
+      - api-gateway
+    networks:
+      - trading-network
+    restart: unless-stopped
+
+  # Frontend React Application
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: trading-sim-frontend
+    ports:
+      - "3001:3000"  # Changed to avoid conflicts with local dev
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    environment:
+      - REACT_APP_API_URL=http://localhost:8080/api
+      - REACT_APP_WS_URL=ws://localhost:8080/ws
+      - CHOKIDAR_USEPOLLING=true
+      - NODE_ENV=development
+      - GENERATE_SOURCEMAP=false  # Faster builds
+    networks:
+      - trading-network
+    restart: unless-stopped
+    command: npm start
+    depends_on:
+      - postgres
+      - redis
+      - influxdb
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # API Gateway (Go)
+  api-gateway:
+    build:
+      context: ./backend/api-gateway
+      dockerfile: Dockerfile
+    container_name: trading-sim-api-gateway
+    ports:
+      - "4000:4000"
+    volumes:
+      - ./backend/api-gateway:/app
+    environment:
+      - GO_ENV=development
+      - PORT=4000
+      - DATA_SERVICE_URL=http://data-service:4001
+      - TRADING_SERVICE_URL=http://trading-service:4002
+      - REDIS_URL=redis://redis:6379
+      - JWT_SECRET=${JWT_SECRET:-your-jwt-secret-key}
+      - CORS_ORIGIN=http://localhost:3000
+      - GIN_MODE=debug
+    depends_on:
+      - redis
+      - data-service
+      - trading-service
+    networks:
+      - trading-network
+    restart: unless-stopped
+    # Use Air for hot reload in development
+    command: air -c .air.toml
+
+  # Data Service (Go)
+  data-service:
+    build:
+      context: ./backend/data-service
+      dockerfile: Dockerfile
+    container_name: trading-sim-data-service
+    ports:
+      - "4001:4001"
+    volumes:
+      - ./backend/data-service:/app
+      - ./data/market-data:/app/data
+    environment:
+      - GO_ENV=development
+      - PORT=4001
+      - POSTGRES_URL=postgresql://trading_user:trading_pass@postgres:5432/trading_db?sslmode=disable
+      - INFLUXDB_URL=http://influxdb:8086
+      - INFLUXDB_TOKEN=${INFLUXDB_TOKEN}
+      - INFLUXDB_ORG=trading-org
+      - INFLUXDB_BUCKET=market-data
+      - REDIS_URL=redis://redis:6379
+      - ALPHA_VANTAGE_API_KEY=${ALPHA_VANTAGE_API_KEY}
+      - YAHOO_FINANCE_API_KEY=${YAHOO_FINANCE_API_KEY}
+      - GIN_MODE=debug
+      - GOCACHE=/tmp/gocache
+      - GOMODCACHE=/tmp/gomodcache
+    depends_on:
+      - postgres
+      - influxdb
+      - redis
+    networks:
+      - trading-network
+    restart: unless-stopped
+    command: air -c .air.toml
+
+  # Trading Service (Go)
+  trading-service:
+    build:
+      context: ./backend/trading-service
+      dockerfile: Dockerfile
+    container_name: trading-sim-trading-service
+    ports:
+      - "4002:4002"
+    volumes:
+      - ./backend/trading-service:/app
+    environment:
+      - GO_ENV=development
+      - PORT=4002
+      - POSTGRES_URL=postgresql://trading_user:trading_pass@postgres:5432/trading_db?sslmode=disable
+      - REDIS_URL=redis://redis:6379
+      - DATA_SERVICE_URL=http://data-service:4001
+      - GIN_MODE=debug
+      - GOCACHE=/tmp/gocache
+      - GOMODCACHE=/tmp/gomodcache
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - trading-network
+    restart: unless-stopped
+    command: air -c .air.toml
+
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: trading-sim-postgres
+    ports:
+      - "5432:5432"
+    environment:
+      - POSTGRES_DB=trading_db
+      - POSTGRES_USER=trading_user
+      - POSTGRES_PASSWORD=trading_pass
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+      - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
+    networks:
+      - trading-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U trading_user -d trading_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    container_name: trading-sim-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - ./data/redis:/data
+    networks:
+      - trading-network
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # InfluxDB Time Series Database
+  influxdb:
+    image: influxdb:2.7-alpine
+    container_name: trading-sim-influxdb
+    ports:
+      - "8086:8086"
+    environment:
+      - DOCKER_INFLUXDB_INIT_MODE=setup
+      - DOCKER_INFLUXDB_INIT_USERNAME=admin
+      - DOCKER_INFLUXDB_INIT_PASSWORD=adminpassword
+      - DOCKER_INFLUXDB_INIT_ORG=trading-org
+      - DOCKER_INFLUXDB_INIT_BUCKET=market-data
+      - DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=${INFLUXDB_TOKEN:-your-super-secret-admin-token}
+    volumes:
+      - ./data/influxdb:/var/lib/influxdb2
+    networks:
+      - trading-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "influx", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # Optional: Grafana for monitoring (can be disabled)
+  grafana:
+    image: grafana/grafana:latest
+    container_name: trading-sim-grafana
+    ports:
+      - "3001:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - ./data/grafana:/var/lib/grafana
+      - ./grafana/dashboards:/etc/grafana/provisioning/dashboards
+      - ./grafana/datasources:/etc/grafana/provisioning/datasources
+    depends_on:
+      - influxdb
+      - postgres
+    networks:
+      - trading-network
+    restart: unless-stopped
+    profiles:
+      - monitoring
+
+networks:
+  trading-network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
+
+volumes:
+  postgres-data:
+  redis-data:
+  influxdb-data:
+  grafana-data:
