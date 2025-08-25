@@ -34,7 +34,7 @@ import { TradingChart, PerformanceChart, SimpleChart, MarketOverview } from '../
 import type { PortfolioSummary, PerformanceMetrics } from '../../types';
 
 // Mock account ID for demo purposes
-const DEMO_ACCOUNT_ID = 'demo-account-123';
+const DEMO_ACCOUNT_ID = '86e78acd-847b-4cec-a9f2-562e0b2895d5';
 
 interface MetricCardProps {
   title: string;

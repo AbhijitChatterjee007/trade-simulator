@@ -3,6 +3,8 @@ import { ThemeProvider, createTheme, CssBaseline } from '@mui/material';
 import { LocalizationProvider } from '@mui/x-date-pickers';
 import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
 import { TradingDashboard } from './components';
+import ErrorBoundary from './components/ErrorBoundary';
+import './utils/websocketTest'; // Run WebSocket connectivity test
 import './App.css';
 
 const theme = createTheme({
@@ -48,14 +50,16 @@ const theme = createTheme({
 
 function App() {
   return (
-    <ThemeProvider theme={theme}>
-      <CssBaseline />
-      <LocalizationProvider dateAdapter={AdapterDayjs}>
-        <div className="App">
-          <TradingDashboard accountId="demo" />
-        </div>
-      </LocalizationProvider>
-    </ThemeProvider>
+    <ErrorBoundary>
+      <ThemeProvider theme={theme}>
+        <CssBaseline />
+        <LocalizationProvider dateAdapter={AdapterDayjs}>
+          <div className="App">
+            <TradingDashboard accountId="demo" />
+          </div>
+        </LocalizationProvider>
+      </ThemeProvider>
+    </ErrorBoundary>
   );
 }
 
